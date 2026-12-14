@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.env*
+dist/
+outputs/
+Benchmark/Logs/
+Benchmark/TestDocuments/
+Benchmark/Archive-*/
+Benchmark/*.xlsx
+Benchmark/*.pdf
+Benchmark/Dashboard.html
+~$*

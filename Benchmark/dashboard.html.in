@@ -1,0 +1,45 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Qwen3 4B в Excel</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f3f6f5;color:#142f2d;font:15px Segoe UI,Arial}main{max-width:1220px;margin:auto;padding:30px 4vw}h1{font-size:clamp(23px,3vw,40px);margin:0 0 8px}p{color:#48635e}section{display:flex;flex-wrap:wrap;gap:12px;margin:20px 0}article,select,input,details{background:white;border:1px solid #d6e4df;border-radius:10px;padding:14px;color:inherit}article{flex:1;min-width:145px}article strong{display:block;font-size:30px}select,input{font:inherit;padding:9px;max-width:100%}#bars{flex:1;min-width:280px}.row{display:grid;grid-template-columns:145px 1fr 54px;gap:8px;align-items:center;margin:8px 0;font-size:13px}.bar{background:#e5efeb;border-radius:2px}.fill{background:#13805d;height:12px;border-radius:2px}summary{cursor:pointer;display:flex;align-items:center;gap:10px;flex-wrap:wrap}details{margin:6px 0}summary span{flex:1;min-width:180px}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:14px/1.5 Segoe UI;background:#f3f6f5;padding:12px}b{color:#97531c}b.ok{color:#087551}h2{font-size:19px;margin:0 0 15px}
+</style><main><h1>Qwen3 4B в Excel 2016</h1><p>Локальные испытания на синтетических заказах. Выберите серию и раскройте строку для сверки с эталоном.</p>
+<section id="filters"></section><section id="metrics"></section><section><article id="bars"></article><article id="times"></article></section><h2>Проверка ответов</h2><div id="list"></div></main>
+<script>
+const data=DATA_HERE
+const byId=id=>document.getElementById(id)
+const node=(tag,text,parent)=>{const el=document.createElement(tag);el.textContent=text;parent.append(el);return el}
+const selectors={}
+for(const [key,label] of Object.entries({series:'Все серии',group:'Все задачи',s:'Все результаты',n:'Все объёмы',level:'Все уровни'})){
+ const select=node('select','',byId('filters'));selectors[key]=select;select.ariaLabel=label
+ select.add(new Option(label,''))
+ for(const v of new Set(data.map(d=>d[key])))select.add(new Option(key==='level'?'Уровень '+v:v,v))
+ select.onchange=draw
+}
+selectors.series.value=data.some(x=>x.series==='Итоговая')?'Итоговая':'Исходная'
+const search=node('input','',byId('filters'));search.placeholder='Поиск запроса или №';search.oninput=draw
+function draw(){
+ const selected=data.filter(x=>Object.entries(selectors).every(([k,s])=>!s.value||s.value==x[k])&&(x.id+' '+x.q).toLowerCase().includes(search.value.toLowerCase()))
+ const good=a=>a.filter(x=>x.s==='Успех').length
+ const avg=a=>a.length?a.reduce((v,x)=>v+x.t,0)/a.length:0
+ for(const id of ['metrics','bars','times','list'])byId(id).replaceChildren()
+ for(const [k,v] of [['Запусков',selected.length],['Успешно',good(selected)],['Точность',selected.length?(100*good(selected)/selected.length).toFixed(1)+'%':'—'],['Среднее время',selected.length?avg(selected).toFixed(2)+' с':'—']])node('strong',v,node('article',k,byId('metrics')))
+ for(const [key,id,title] of [['group','bars','Успешно / всего'],['n','times','Среднее время по числу строк, с']]){
+ const parent=byId(id);node('h2',title,parent)
+ const groups=[...new Set(selected.map(x=>x[key]))].sort((a,b)=>a-b).map(k=>selected.filter(x=>x[key]===k))
+ const max=Math.max(...groups.map(avg),.01)
+ for(const a of groups){
+ const row=node('div','',parent);row.className='row'
+ node('span',a[0][key],row)
+ const bar=node('div','',row);bar.className='bar'
+ const fill=node('div','',bar);fill.className='fill';fill.style.width=100*(key==='n'?avg(a)/max:good(a)/a.length)+'%'
+ node('span',key==='n'?avg(a).toFixed(2):good(a)+' / '+a.length,row)
+ }}
+ for(const x of selected){
+ const el=node('details','',byId('list')),head=node('summary','#'+x.id,el)
+ node('span',x.q,head);node('b',x.s,head).className=x.s==='Успех'?'ok':''
+ node('small',x.t+' с',head)
+ node('p',x.series+' • '+x.n+' строк • ЦП '+(x.cpu??'—')+'% • Эталон '+x.x,el)
+ node('pre',x.a,el);node('h3','Ответ модели до обработки',el);node('pre',x.raw||'Ответ не получен',el)
+ }}
+draw()
+</script></html>
