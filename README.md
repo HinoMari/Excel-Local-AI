@@ -4,6 +4,8 @@
 
 **[Скачать надстройку](https://github.com/HinoMari/Excel-Local-AI/releases/download/v1.0.0/AI_Assistant_Local.xlam)** · [Установка и первый запуск](docs/INSTALL.md) · [История изменений](CHANGELOG.md) · [Архитектура в PDF](docs/Architecture.pdf)
 
+Тестовая сборка [Actions RC1](release/AI_Assistant_Actions_RC1.xlam) включает [каталог действий и примеры запросов](docs/ACTIONS-RC1.md).
+
 ## Первый запуск
 
 1. Установите [LM Studio](https://lmstudio.ai/), загрузите Qwen3 4B Instruct 2507 и запустите локальный сервер на порту 1234.

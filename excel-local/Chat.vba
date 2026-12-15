@@ -2,6 +2,7 @@ Option Explicit
 
 Private WithEvents excelEvents As Excel.Application
 Private contextChangedWhileWaiting As Boolean
+Private transcriptHandle As LongPtr
 Private busy As Boolean
 Private startedAt As Double
 Private lastSecond As Long
@@ -9,7 +10,8 @@ Private ready As Boolean
 Private laidOut As Boolean
 Private adjusting As Boolean
 Private editing As Boolean
-Private transcriptWindow As LongPtr
+Private previousTurn As String
+Private savedFilter As String
 Private requests As Collection
 Private requestIndex As Long
 Private draft As String
@@ -32,19 +34,7 @@ End Sub
 
 Private Sub UserForm_Activate()
     EnableAssistantResize Me.Caption
-    EnsureTranscript
-End Sub
-
-Private Sub EnsureTranscript()
-    If Not TranscriptAttached(transcriptWindow, Me.Caption) Then
-        txtChat.Visible = True
-        transcriptWindow = OpenTranscript(Me.Caption)
-        If transcriptWindow <> 0 Then
-            txtChat.Visible = False
-            LayoutTranscript transcriptWindow, txtChat
-            UpdateTranscript transcriptWindow, txtChat.Text
-        End If
-    End If
+    LayoutTranscript Me, txtChat, transcriptHandle
 End Sub
 
 Private Sub UserForm_QueryClose(Cancel As Integer, CloseMode As Integer)
@@ -72,7 +62,7 @@ Private Sub UserForm_Resize()
     txtRequest.Width = contentWidth - 138
     btnSend.Left = contentWidth - 114
     btnSend.Top = contentBottom - 41
-    If transcriptWindow <> 0 Then LayoutTranscript transcriptWindow, txtChat
+    LayoutTranscript Me, txtChat, transcriptHandle
     adjusting = False
 End Sub
 
@@ -91,13 +81,9 @@ Private Sub AppendChat(ByVal author As String, ByVal message As String)
         If boundary > 0 Then txtChat.Text = Mid$(txtChat.Text, boundary + 4)
     End If
     txtChat.Text = txtChat.Text & vbCrLf & vbCrLf & author & ": " & message
-    EnsureTranscript
-    If transcriptWindow <> 0 Then
-        UpdateTranscript transcriptWindow, txtChat.Text
-    Else
-        txtChat.SelStart = Len(txtChat.Text)
-        txtChat.SelLength = 0
-    End If
+    txtChat.SelStart = Len(txtChat.Text)
+    txtChat.SelLength = 0
+    UpdateTranscript transcriptHandle, txtChat.Text
 End Sub
 
 Public Sub NoteAssistantUndo(ByVal message As String)
@@ -118,6 +104,8 @@ Private Sub UpdateSend()
 End Sub
 
 Private Sub ContextChanged()
+    previousTurn = ""
+    savedFilter = ""
     If busy Then contextChangedWhileWaiting = True
     UpdateSelection
     UpdateSend
@@ -136,6 +124,8 @@ Private Sub excelEvents_WorkbookActivate(ByVal Wb As Workbook)
 End Sub
 
 Private Sub excelEvents_SheetChange(ByVal Sh As Object, ByVal Target As Range)
+    previousTurn = ""
+    savedFilter = ""
     If busy Then contextChangedWhileWaiting = True
     InvalidateAssistantUndo
 End Sub
@@ -206,6 +196,9 @@ End Sub
 
 Private Sub imgMode_Click()
     If busy Then Exit Sub
+    ResetActionMemory
+    previousTurn = ""
+    savedFilter = ""
     editing = Not editing
     UpdateMode
 End Sub
@@ -220,6 +213,8 @@ End Sub
 
 Private Sub btnSettings_Click()
     If busy Then Exit Sub
+    previousTurn = ""
+    savedFilter = ""
     frmLocalSettings.Show vbModal
     RefreshConnection
 End Sub
@@ -262,12 +257,24 @@ Private Sub btnSend_Click()
     AppendChat "Вы", request
     txtRequest.Text = ""
     lblStatus.Caption = ""
-    analysisOnly = Not editing
+    analysisOnly = Not editing Or NeedsAnalysis(request)
 
     contextChangedWhileWaiting = False
     startedAt = Timer
     busy = True
     UpdateSend
+    reply = ClarifyAction(request)
+    If Len(reply) = 0 Then
+        If RouteAction(request, Not analysisOnly, reply, registerUndo) Then
+            previousTurn = request & vbCrLf & reply
+            savedFilter = ""
+            AppendChat "Ассистент", reply
+            GoTo Finished
+        End If
+    Else
+        AppendChat "Ассистент", reply
+        GoTo Finished
+    End If
     If Not ready Then RefreshConnection
     If Not ready Then
         AppendChat "Ассистент", lblConnection.Caption
@@ -277,7 +284,7 @@ Private Sub btnSend_Click()
     Set origin = Application.ActiveSheet
     lastSecond = -1
     UpdateElapsed
-    reply = SendLocalRequest(request, analysisOnly, Me)
+    reply = SendLocalRequest(request, analysisOnly, Me, previousTurn, Len(savedFilter) > 0)
     lblStatus.Caption = ""
     colon = InStr(1, reply, "```commands", vbTextCompare)
     If analysisOnly Then
@@ -285,11 +292,15 @@ Private Sub btnSend_Click()
             AppendChat "Ассистент", "Область изменилась во время расчёта. Повторите запрос."
             GoTo Finished
         End If
-        reply = AnalyzeReply(reply)
+        Dim nextFilter As String
+        nextFilter = savedFilter
+        reply = AnalyzeReply(reply, nextFilter)
+        savedFilter = nextFilter
         If colon > 0 Then
             reply = Trim$(Left$(reply, colon - 1))
             If Len(reply) = 0 Then reply = "Модель вернула команды вместо анализа. Переформулируйте вопрос."
         End If
+        previousTurn = "Пользователь: " & Left$(request, 450) & vbCrLf & "Ассистент: " & Left$(reply, 650)
         AppendChat "Ассистент", reply
         GoTo Finished
     End If
@@ -300,6 +311,11 @@ Private Sub btnSend_Click()
     commands = ExtractCommands(reply)
     If Len(Trim$(Replace(Replace(commands, vbCr, ""), vbLf, ""))) = 0 Then
         AppendChat "Ассистент", reply
+        GoTo Finished
+    End If
+    summary = EditBoundary(request, commands, Application.Selection)
+    If Len(summary) > 0 Then
+        AppendChat "Ассистент", summary
         GoTo Finished
     End If
     summary = PreviewText(commands, origin)

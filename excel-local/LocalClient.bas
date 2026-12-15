@@ -104,7 +104,7 @@ Unavailable:
     ConnectionMessage = "Запустите сервер LM Studio. Проверка повторится при отправке."
 End Function
 
-Public Function SendLocalRequest(ByVal request As String, ByVal analysisOnly As Boolean, Optional ByVal progress As Object) As String
+Public Function SendLocalRequest(ByVal request As String, ByVal analysisOnly As Boolean, Optional ByVal progress As Object, Optional ByVal previousTurn As String, Optional ByVal hasSavedFilter As Boolean) As String
     Dim context As String
     If HasExplicitSelection() Then
         context = GetSelectedData()
@@ -116,9 +116,12 @@ Public Function SendLocalRequest(ByVal request As String, ByVal analysisOnly As 
         context = WorkbookContext(Application.ActiveWorkbook)
     End If
     Dim schema As String
-    If analysisOnly And HasExplicitSelection() Then schema = TableQuery(Application.Selection, request)
+    If analysisOnly And HasExplicitSelection() Then schema = TableQuery(Application.Selection, request, hasSavedFilter)
     If Len(schema) > 0 Then
         context = schema
+    End If
+    If analysisOnly And Len(schema) = 0 And Len(previousTurn) > 0 Then
+        context = context & vbCrLf & "Предыдущая реплика для уточнения ссылок. Сверяй её с текущими данными:" & vbCrLf & previousTurn
     End If
     Dim response As String
     response = LocalHttp("POST", LocalPort(), "/v1/chat/completions", LocalPayload(request, context, LocalModel(), analysisOnly), progress)
@@ -176,7 +179,7 @@ Private Function ReferencedCells(ByVal area As Range, ByVal request As String) A
     Next hit
 End Function
 
-Private Function TableQuery(ByVal area As Range, ByVal request As String) As String
+Private Function TableQuery(ByVal area As Range, ByVal request As String, ByVal hasSavedFilter As Boolean) As String
     Dim probe As Object, col As Long, heading As Variant, fields As String, op As String
     If area.Areas.Count <> 1 Or area.Rows.Count < 2 Or area.Columns.Count > 64 Then Exit Function
     Set probe = CreateObject("VBScript.RegExp")
@@ -189,13 +192,34 @@ Private Function TableQuery(ByVal area As Range, ByVal request As String) As Str
     If probe.Test(request) Then op = "LOOKUP"
     probe.Pattern = "^(максимум|минимум|максимальная цена|минимальная цена|какова максимальная|какова минимальная|сумма столбца|сумма всех|среднее по столбцу)"
     If probe.Test(Trim$(request)) Then op = "AGG"
+    probe.Pattern = "(какого|какой|у кого|верни|название|покажи|найди).*(сам[а-я]+|максим|миним|наибольш|наименьш|топ)"
+    If probe.Test(request) Then op = "TOP"
+    probe.Pattern = "(найди|покажи|выведи|выбери|перечисли).*(заказ|товар|строк|запис)"
+    If op = "" And probe.Test(request) Then op = "ROWS"
+    probe.Pattern = "(этих|эти|найденных|найденные|по ним)"
+    If hasSavedFilter And probe.Test(request) Then op = "SHOW"
     If op = "" Then Exit Function
     probe.Pattern = "уникаль|разных|без учёт|средн.*и |вычти|умнож|сравни"
-    If probe.Test(request) Then Exit Function
+    If probe.Test(request) And op <> "SHOW" Then Exit Function
     For col = 1 To area.Columns.Count
         heading = area.Cells(1, col).Value2
         If VarType(heading) <> vbString Then Exit Function
         fields = fields & Split(area.Cells(1, col).Address, "$")(1) & "=" & Left$(heading, 40) & vbCrLf
     Next col
+    If op = "TOP" Or op = "ROWS" Then
+        Dim examples As Object, cellValue As Variant, rowIndex As Long
+        For col = 1 To area.Columns.Count
+            Set examples = CreateObject("Scripting.Dictionary")
+            For rowIndex = 2 To Application.Min(area.Rows.Count, 16)
+                cellValue = area.Cells(rowIndex, col).Value2
+                If VarType(cellValue) = vbString Then
+                    If Len(cellValue) > 0 And Len(cellValue) <= 24 Then examples(cellValue) = True
+                End If
+            Next rowIndex
+            If examples.Count > 0 And examples.Count <= 6 Then
+                fields = fields & Split(area.Cells(1, col).Address, "$")(1) & " значения: " & Join(examples.Keys, ", ") & vbCrLf
+            End If
+        Next col
+    End If
     TableQuery = "EXCEL_QUERY:" & op & vbCrLf & fields
 End Function

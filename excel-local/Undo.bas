@@ -1,5 +1,6 @@
 Option Explicit
 
+Private addedSheet As Worksheet
 Private undoCopy As Workbook
 Private undoRanges As Collection
 Private undoOrigin As Worksheet
@@ -11,7 +12,7 @@ Public Function AssistantUndoBusy() As Boolean
 End Function
 
 Public Function AssistantUndoAvailable() As Boolean
-    AssistantUndoAvailable = undoValid And Not undoCopy Is Nothing
+    AssistantUndoAvailable = undoValid And (Not undoCopy Is Nothing Or Not addedSheet Is Nothing)
 End Function
 
 Public Sub InvalidateAssistantUndo()
@@ -22,6 +23,7 @@ Public Sub ForgetAssistantUndo()
     On Error Resume Next
     If Not undoCopy Is Nothing Then undoCopy.Close False
     On Error GoTo 0
+    Set addedSheet = Nothing
     Set undoCopy = Nothing
     Set undoRanges = Nothing
     Set undoOrigin = Nothing
@@ -53,7 +55,8 @@ Private Function UndoTargets(ByVal commands As String, ByVal origin As Worksheet
                     Set sheet = origin.Parent.Worksheets(fields(1))
                 Case "FILL_DOWN", "FILL_RIGHT"
                     address = fields(1) & ":" & fields(2)
-                Case "SET_VALUE", "SET_FORMULA", "CLEAR_CONTENTS", "SORT", _
+                Case "LOCAL_SORT", "LOCAL_TRIM", "LOCAL_HEADING", "LOCAL_HIGHLIGHT", "LOCAL_MONEY", _
+                     "SET_VALUE", "SET_FORMULA", "CLEAR_CONTENTS", "SORT", _
                      "UPPER_CASE", "LOWER_CASE", "PROPER_CASE", _
                      "BOLD", "ITALIC", "UNDERLINE", "STRIKETHROUGH", _
                      "FONT_NAME", "FONT_SIZE", "FONT_COLOR", "FILL_COLOR"
@@ -140,7 +143,16 @@ Public Function ApplyReversible(ByVal commands As String, ByVal origin As Worksh
     origin.Activate
     If TypeName(priorSelection) = "Range" Then priorSelection.Select
     applying = True
-    result = ExecuteCommands(commands)
+    If Left$(commands, 6) = "LOCAL_" Then
+        Dim instruction As Variant, completed As Long
+        For Each instruction In Split(commands, vbLf)
+            result = ExecuteLocalCommand(CStr(instruction), origin)
+            completed = completed + 1
+        Next
+        result = "Выполнено действий: " & completed & " из " & completed
+    Else
+        result = ExecuteCommands(commands)
+    End If
     If Not result Like "Выполнено действий: * из *" Then Err.Raise 5, , result
     counts = Split(Mid$(result, Len("Выполнено действий: ") + 1), " из ")
     If counts(0) <> counts(1) Then Err.Raise 5, , result
@@ -188,7 +200,15 @@ Public Sub UndoAssistantChange()
     If Not AssistantUndoAvailable() Or undoRunning Then Exit Sub
     On Error GoTo Failed
     undoRunning = True
-    RestoreUndoRanges
+    If addedSheet Is Nothing Then
+        RestoreUndoRanges
+    Else
+        Dim alerts As Boolean
+        alerts = Application.DisplayAlerts
+        Application.DisplayAlerts = False
+        addedSheet.Delete
+        Application.DisplayAlerts = alerts
+    End If
     undoOrigin.Parent.Activate
     undoOrigin.Activate
     ForgetAssistantUndo
@@ -197,5 +217,40 @@ Public Sub UndoAssistantChange()
     Exit Sub
 Failed:
     undoRunning = False
+    If Not addedSheet Is Nothing Then Application.DisplayAlerts = alerts
     MsgBox "Не удалось отменить изменения: " & Err.Description, vbExclamation
 End Sub
+Public Function PublishLocalSheet(ByVal origin As Worksheet, ByVal title As String, ByRef data As Variant, ByRef undo As Boolean) As String
+    Dim item As Object, target As Worksheet, body As Range, before As Boolean, failure As String
+    For Each item In origin.Parent.Sheets
+        If StrComp(item.Name, title, vbTextCompare) = 0 Then Err.Raise 5, , "Лист «" & title & "» уже существует. Выберите другое имя."
+    Next
+    On Error GoTo Failed
+    before = Application.DisplayAlerts
+    Set target = origin.Parent.Worksheets.Add(After:=origin.Parent.Sheets(origin.Parent.Sheets.Count))
+    target.Name = title
+    Set body = target.Range("A1").Resize(UBound(data), UBound(data, 2))
+    Dim r As Long, col As Long
+    For r = 1 To UBound(data)
+        For col = 1 To UBound(data, 2)
+            If VarType(data(r, col)) = vbString Then data(r, col) = "'" & data(r, col)
+        Next
+    Next
+    body.Value2 = data
+    For col = 1 To body.Columns.Count
+        If body.Cells(1, col).Value2 = "Дата" Then body.Columns(col).NumberFormat = "dd.mm.yyyy"
+    Next
+    If title = "Готовые заказы" And UBound(data) > 1 Then body.Sort Key1:=body.Columns(body.Columns.Count), Order1:=xlDescending, Header:=xlYes
+    body.Rows(1).Font.Bold = True: body.Columns.AutoFit
+    origin.Activate
+    ForgetAssistantUndo
+    Set addedSheet = target: Set undoOrigin = origin: undoValid = True: undo = True
+    PublishLocalSheet = "Создан лист «" & title & "», диапазон " & body.Address(False, False)
+    Exit Function
+Failed:
+    failure = Err.Description
+    If Not target Is Nothing Then
+        Application.DisplayAlerts = False: target.Delete: Application.DisplayAlerts = before
+    End If
+    Err.Raise 5, , failure
+End Function

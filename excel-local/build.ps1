@@ -64,7 +64,7 @@ try {
     $book = $app.Workbooks.Add(-4167)
     $project = $book.VBProject
     if ($null -eq $project) { throw 'The Windows Excel build instance could not access its VBA project.' }
-    foreach ($name in 'Engine','Selection','Scope','LocalClient','Preview','Undo','Resize','SwitchArt','Ribbon') {
+    foreach ($name in 'Engine','Selection','Scope','Actions','LocalClient','Preview','Undo','Resize','Transcript','SwitchArt','Ribbon') {
         $mod = $project.VBComponents.Add(1)
         $mod.Name = 'mod' + $name
         $directory = if ($name -in 'Engine','Selection','SwitchArt') { $scratch } else { $PSScriptRoot }
