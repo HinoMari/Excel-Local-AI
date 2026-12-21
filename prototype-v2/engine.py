@@ -46,15 +46,27 @@ def process(payload, planner=make_plan):
     refinement = re.search(r"а теперь|теперь только|среди|из них", message, re.I)
     allowed = ["list", "count", "maximum", "minimum", "clarify"]
     if payload.get("mode") == "edit":
-        allowed.append("add_price")
+        allowed.extend(["add_price", "sort"])
     if reference and not refinement:
         if not previous or previous[3] is None:
             return "", "Уточните номер нужной записи."
         allowed = ["follow", "clarify"]
+    sorting = re.search(r"сортир|сортиров|упорядоч", message, re.I)
+    if sorting:
+        if payload.get("mode") != "edit":
+            return "", "Переключитесь в режим редактирования для сортировки."
+        allowed = ["sort", "clarify"]
     plan = planner({"headers": headers, "examples": values[:3], "request": message,
                     "mode": payload.get("mode", "analysis"), "allowed": allowed,
+                    "selected_record": dict(zip(previous[3][::2], previous[3][1::2])) if previous and previous[3] else None,
                     "previous": previous[2] if previous and (reference or refinement) else None})
     op = plan["operation"]
+    if sorting and op not in ("sort", "clarify"):
+        raise ValueError("План не соответствует запросу сортировки.")
+    if op == "sort":
+        if payload.get("mode") != "edit":
+            raise ValueError("Для сортировки нужен режим редактирования.")
+        return "SORT", str(headers.index(plan["field"]) + 1) + "|" + plan["direction"]
     if op == "add_price":
         if payload.get("mode") != "edit":
             return "", "Переключитесь в режим редактирования."

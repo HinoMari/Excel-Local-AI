@@ -1,6 +1,6 @@
 Option Explicit
 
-Private Const base As String = "http://127.0.0.1:12404"
+Private Const base As String = "http://127.0.0.1:12411"
 Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal ms As Long)
 Private token As String
 Private cancelled As Boolean
@@ -45,7 +45,7 @@ Private Function Online() As Boolean
     h.setTimeouts 200, 200, 200, 200
     h.Open "GET", base & "/health", False
     h.Send
-    Online = h.responseText = "ExcelLocalAI/2.0a2"
+    Online = h.responseText = "ExcelLocalAI/2.0-compatible"
 End Function
 
 Public Function QueryV2(ByVal q As String, ByVal form As Object, ByVal editing As Boolean, ByRef undo As Boolean) As String
@@ -55,6 +55,17 @@ Public Function QueryV2(ByVal q As String, ByVal form As Object, ByVal editing A
     Set area = Selection
     If area.CountLarge = 1 Then Set area = ActiveSheet.UsedRange
     If area.Areas.Count <> 1 Or area.Rows.Count < 2 Or area.CountLarge > 250000 Then Err.Raise 5, , "Выберите таблицу с заголовками до 250 000 ячеек."
+    Dim nativeAnswer As String
+    nativeAnswer = ClarifyAction(q)
+    If Len(nativeAnswer) > 0 Then
+        QueryV2 = nativeAnswer
+        Exit Function
+    End If
+    ' Preserve the tested RC1 catalogue during the structured-plan migration.
+    If RouteAction(q, editing, nativeAnswer, undo) Then
+        QueryV2 = nativeAnswer
+        Exit Function
+    End If
     scope = area.Parent.Parent.FullName & "|" & area.Parent.CodeName & "|" & area.Address
     If Not Online() Then
         Shell """" & ThisWorkbook.Path & "\ExcelLocalAI.exe""", vbHide
@@ -101,6 +112,21 @@ Public Function QueryV2(ByVal q As String, ByVal form As Object, ByVal editing A
     If form.ScopeChanged Then
         token = ""
         QueryV2 = "Область изменилась. Повторите запрос."
+        Exit Function
+    End If
+    If Left$(h.responseText, pos - 1) = "SORT" Then
+        Dim args() As String, commands As String
+        If Not editing Then Err.Raise 5, , "Для сортировки нужен режим редактирования."
+        args = Split(Mid$(h.responseText, pos + 1), "|")
+        If UBound(args) <> 1 Then Err.Raise 5, , "Неверный план сортировки."
+        If Not IsNumeric(args(0)) Then Err.Raise 5
+        If CLng(args(0)) < 1 Or CLng(args(0)) > area.Columns.Count Then Err.Raise 5
+        If args(1) <> "ascending" And args(1) <> "descending" Then Err.Raise 5
+        commands = "LOCAL_SORT|" & area.Address & "|" & IIf(args(1) = "ascending", CLng(args(0)), -CLng(args(0)))
+        QueryV2 = ApplyReversible(commands, area.Parent, 100000)
+        undo = QueryV2 Like "Выполнено действий: * из *"
+        token = ""
+        If undo Then QueryV2 = "Таблица " & area.Address(False, False) & " отсортирована по столбцу «" & area.Cells(1, CLng(args(0))).Text & "» " & IIf(args(1) = "ascending", "по возрастанию.", "по убыванию.")
         Exit Function
     End If
     If Left$(h.responseText, pos - 1) = "ADD_PRICE" Then
