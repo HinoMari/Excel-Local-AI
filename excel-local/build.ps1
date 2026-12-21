@@ -1,4 +1,4 @@
-﻿param([string]$OutputPath = (Join-Path $PSScriptRoot '..\outputs\excel-local\AI_Assistant_Local.xlam'))
+﻿param([string]$OutputPath = (Join-Path $PSScriptRoot '..\outputs\excel-local\AI_Assistant_Local.xlam'), [switch]$PrototypeV2)
 
 $ErrorActionPreference = 'Stop'
 $scratch = Join-Path ([IO.Path]::GetTempPath()) ('excel-local-build-' + [guid]::NewGuid().ToString('N'))
@@ -81,6 +81,29 @@ try {
     Control $f Image imgEditing    72 97  48 24 '' picture
     Control $f Label lblEdit      128 103 118 17 'Редактирование'
     Control $f Label lblScope       16 129 430 18 '' heading
+    if ($PrototypeV2) {
+        $bridge = $project.VBComponents.Add(1)
+        $bridge.Name = 'modPrototype'
+        $bridge.CodeModule.AddFromString([IO.File]::ReadAllText((Join-Path $PSScriptRoot '../prototype-v2/Bridge.bas')))
+        $chat = $project.VBComponents.Item('frmLocalChat').CodeModule
+        $code = $chat.Lines(1,$chat.CountOfLines)
+        $code = $code.Replace('If Not btnSend.Enabled Then Exit Sub', 'If busy Then' + "`r`n        CancelQuery`r`n        Exit Sub`r`n    End If`r`n    If Not btnSend.Enabled Then Exit Sub")
+        $code = $code.Replace('reply = ClarifyAction(request)', @"
+If True Then
+        btnSend.Caption = "Отменить"
+        btnSend.Enabled = True
+        reply = QueryV2(request, Me, Not analysisOnly, registerUndo)
+        If analysisOnly And contextChangedWhileWaiting Then reply = "Область изменилась. Повторите запрос."
+        AppendChat "Ассистент", reply
+        GoTo Finished
+    End If
+    reply = ClarifyAction(request)
+"@)
+        $code = $code.Replace('Finished:', "Finished:`r`n    btnSend.Caption = ""Отправить""")
+        $chat.DeleteLines(1,$chat.CountOfLines)
+        $chat.AddFromString($code + "`r`nPublic Property Get ScopeChanged() As Boolean`r`n    ScopeChanged = contextChangedWhileWaiting`r`nEnd Property`r`n")
+        $project.VBComponents.Item('frmLocalChat').Properties.Item('Caption').Value = 'AI-ассистент 2.0 для Excel'
+    }
     Control $f TextBox txtChat      16 150 430 175 '' display
     Control $f Label lblStatus      16 330 430 16 '' small
     Control $f TextBox txtRequest   16 350 328 41 '' multiline

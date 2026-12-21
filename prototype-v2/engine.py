@@ -1,0 +1,105 @@
+"""Evaluate validated read-only plans on the typed snapshot provided by Excel."""
+import operator
+import re
+import secrets
+from threading import Lock
+from time import monotonic
+from planner import make_plan
+
+comparisons = {"=": operator.eq, "!=": operator.ne, "<": operator.lt, ">": operator.gt,
+               "<=": operator.le, ">=": operator.ge}
+history = {}
+lock = Lock()
+
+
+def matches(row, node):
+    if node is None:
+        return True
+    if "all" in node:
+        return all(matches(row, child) for child in node["all"])
+    if "any" in node:
+        return any(matches(row, child) for child in node["any"])
+    value, target = row[node["field"]], node["value"]
+    if isinstance(value, str) and isinstance(target, str):
+        value, target = value.strip().casefold(), target.strip().casefold()
+    elif type(value) not in (int, float) or type(target) not in (int, float):
+        return False
+    return comparisons[node["operator"]](value, target)
+
+
+def process(payload, planner=make_plan):
+    headers, values = payload["headers"], payload["rows"]
+    rows = [dict(zip(headers, row, strict=True)) for row in values]
+    scope = payload["scope"]
+    with lock:
+        now = monotonic()
+        for token in list(history):
+            if history[token][0] < now:
+                del history[token]
+        previous = history.get(payload.get("previous", ""))
+    if previous and previous[1] != scope:
+        previous = None
+    message = payload["request"]
+    reference = re.search(
+        r"у него|у нее|у неё|эт(от|ого|ой|ом)|найденн|сколько он|из них|"
+        r"той же|только что нашли|предыдущего ответа", message, re.I)
+    refinement = re.search(r"а теперь|теперь только|среди|из них", message, re.I)
+    allowed = ["list", "count", "maximum", "minimum", "clarify"]
+    if payload.get("mode") == "edit":
+        allowed.append("add_price")
+    if reference and not refinement:
+        if not previous or previous[3] is None:
+            return "", "Уточните номер нужной записи."
+        allowed = ["follow", "clarify"]
+    plan = planner({"headers": headers, "examples": values[:3], "request": message,
+                    "mode": payload.get("mode", "analysis"), "allowed": allowed,
+                    "previous": previous[2] if previous and (reference or refinement) else None})
+    op = plan["operation"]
+    if op == "add_price":
+        if payload.get("mode") != "edit":
+            return "", "Переключитесь в режим редактирования."
+        return "ADD_PRICE", ""
+    if op == "clarify":
+        return payload.get("previous", ""), plan["question"]
+    if op == "follow":
+        if not previous or previous[3] is None:
+            return "", "Уточните номер нужной записи."
+        field, value = previous[3]
+        rows = [r for r in rows if r.get(field) == value]
+        if len(rows) != 1:
+            return "", "Запись изменилась. Уточните её номер."
+    else:
+        rows = [r for r in rows if matches(r, plan["where"])]
+    if op in ("maximum", "minimum"):
+        field = plan["field"]
+        rows = [r for r in rows if type(r[field]) in (int, float)]
+        if rows:
+            best = (max if op == "maximum" else min)(r[field] for r in rows)
+            rows = [r for r in rows if r[field] == best]
+    key = None
+    if len(rows) == 1:
+        for h in headers:
+            if h.casefold() in ("заказ", "номер заказа", "id", "код", "номер") and rows[0][h] is not None:
+                idx = headers.index(h)
+                if sum(v[idx] == rows[0][h] for v in values) == 1:
+                    key = (h, rows[0][h])
+                    break
+    fields = list(plan.get("fields", []))
+    if op in ("maximum","minimum"):
+        product = next((h for h in headers if h.casefold() in ("товар","название товара")),None)
+        if product and product not in fields:
+            fields.insert(0,product)
+    if op in ("maximum", "minimum") and plan["field"] not in fields:
+        fields.append(plan["field"])
+    if key and key[0] not in fields:
+        fields.append(key[0])
+    def display(h, v):
+        if h in payload.get("percent", []) and type(v) in (float, int):
+            return f"{100*v:g}%"
+        return str(v) if v is not None else "пусто"
+    answer = [", ".join(f"{h}: {display(h,r[h])}" for h in fields) for r in rows[:200]] if op != "count" else []
+    answer.append(f"Совпадений: {len(rows)}")
+    token = secrets.token_hex(16)
+    with lock:
+        history[token] = (now + 7200, scope, plan, key)
+    return token, "\r\n".join(answer)

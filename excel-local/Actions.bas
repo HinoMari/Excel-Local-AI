@@ -102,12 +102,12 @@ Private Function FillColumn(ByVal target As Range, ByVal heading As String, ByVa
     If target.Rows.Count > 2 Then commands = commands & vbLf & "FILL_DOWN|" & first.Address(False, False) & "|" & target.Cells(target.Rows.Count).Address(False, False)
     preview = PreviewText(commands, target.Parent)
     If Left$(preview, Len(PreviewErrorPrefix)) = PreviewErrorPrefix Then Err.Raise 5, , preview
-    FillColumn = ApplyReversible(commands, target.Parent)
+    FillColumn = ApplyReversible(commands, target.Parent, IIf(Len(heading) > 0, 100002, 10000))
     undo = FillColumn Like "Выполнено действий: * из *"
     If undo Then FillColumn = "Заполнен столбец «" & target.Cells(1).Text & "», диапазон " & target.Address(False, False) & "."
 End Function
 
-Private Function AddPrice(ByVal area As Range, ByRef undo As Boolean) As String
+Public Function AddPrice(ByVal area As Range, ByRef undo As Boolean) As String
     Dim catalogue As Worksheet, source As Range, sku As Range, prices As Range, target As Range, seen As Object, cell As Range
     Dim prefix As String, formula As String, missing As Long, item As String, sample As String
     On Error Resume Next

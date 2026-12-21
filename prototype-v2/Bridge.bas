@@ -1,0 +1,127 @@
+Option Explicit
+
+Private Const base As String = "http://127.0.0.1:12404"
+Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal ms As Long)
+Private token As String
+Private cancelled As Boolean
+
+Public Sub CancelQuery()
+    cancelled = True
+End Sub
+
+Private Function Quote(ByVal value As String) As String
+    Dim i As Long, ch As String, code As Long, result As String
+    For i = 1 To Len(value)
+        ch = Mid$(value, i, 1)
+        code = AscW(ch)
+        Select Case ch
+            Case """", "\": result = result & "\" & ch
+            Case Else
+                If code >= 0 And code < 32 Then
+                    result = result & "\u" & Right$("000" & Hex$(code), 4)
+                Else
+                    result = result & ch
+                End If
+        End Select
+    Next
+    Quote = """" & result & """"
+End Function
+
+Private Function JsonCell(ByVal v As Variant) As String
+    Select Case VarType(v)
+        Case vbEmpty, vbError: JsonCell = "null"
+        Case vbDouble, vbInteger, vbLong, vbCurrency: JsonCell = Trim$(Str$(v))
+            If Left$(JsonCell, 1) = "." Then JsonCell = "0" & JsonCell
+            If Left$(JsonCell, 2) = "-." Then JsonCell = "-0" & Mid$(JsonCell, 2)
+        Case vbBoolean: JsonCell = LCase$(CStr(v))
+        Case Else: JsonCell = Quote(CStr(v))
+    End Select
+End Function
+
+Private Function Online() As Boolean
+    On Error Resume Next
+    Dim h As Object
+    Set h = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    h.setTimeouts 200, 200, 200, 200
+    h.Open "GET", base & "/health", False
+    h.Send
+    Online = h.responseText = "ExcelLocalAI/2.0a2"
+End Function
+
+Public Function QueryV2(ByVal q As String, ByVal form As Object, ByVal editing As Boolean, ByRef undo As Boolean) As String
+    Dim area As Range, v As Variant, headers() As String, cells() As String, rows() As String, pct As String
+    Dim i As Long, j As Long, body As String, h As Object, finish As Date, pos As Long, scope As String
+    cancelled = False
+    Set area = Selection
+    If area.CountLarge = 1 Then Set area = ActiveSheet.UsedRange
+    If area.Areas.Count <> 1 Or area.Rows.Count < 2 Or area.CountLarge > 250000 Then Err.Raise 5, , "Выберите таблицу с заголовками до 250 000 ячеек."
+    scope = area.Parent.Parent.FullName & "|" & area.Parent.CodeName & "|" & area.Address
+    If Not Online() Then
+        Shell """" & ThisWorkbook.Path & "\ExcelLocalAI.exe""", vbHide
+        finish = DateAdd("s", 15, Now)
+        Do Until Online()
+            DoEvents
+            If cancelled Then GoTo Aborted
+            If Now >= finish Then Err.Raise 5, , "Локальный компонент 2.0 недоступен."
+            Sleep 80
+        Loop
+    End If
+    v = area.Value2
+    ReDim headers(1 To area.Columns.Count): ReDim cells(1 To area.Columns.Count): ReDim rows(2 To area.Rows.Count)
+    For j = 1 To UBound(headers)
+        headers(j) = Quote(CStr(v(1, j)))
+        If InStr(area.Cells(2, j).NumberFormat, "%") Then pct = pct & "," & headers(j)
+    Next
+    For i = 2 To UBound(v)
+        For j = 1 To UBound(headers): cells(j) = JsonCell(v(i, j)): Next
+        rows(i) = "[" & Join(cells, ",") & "]"
+    Next
+    body = "{""mode"":" & Quote(IIf(editing, "edit", "analysis")) & ",""scope"":" & Quote(scope) & ",""previous"":" & Quote(token) & ",""request"":" & Quote(q) & ",""headers"":[" & Join(headers, ",") & "],""rows"":[" & Join(rows, ",") & "],""percent"":[" & Mid$(pct, 2) & "]}"
+    Set h = CreateObject("MSXML2.ServerXMLHTTP.6.0")
+    h.Open "POST", base & "/v2/query", True
+    h.setRequestHeader "Content-Type", "application/json; charset=utf-8"
+    h.Send body
+    finish = DateAdd("s", 75, Now)
+    Do While h.readyState <> 4
+        DoEvents
+        form.UpdateElapsed
+        If cancelled Then
+            h.abort
+            GoTo Aborted
+        End If
+        If Now >= finish Then
+            h.abort
+            Err.Raise 5, , "Истекло время ожидания модели."
+        End If
+        Sleep 25
+    Loop
+    If h.Status <> 200 Then Err.Raise 5, , h.responseText
+    pos = InStr(h.responseText, vbLf)
+    If pos = 0 Then Err.Raise 5, , "Некорректный ответ компонента."
+    If form.ScopeChanged Then
+        token = ""
+        QueryV2 = "Область изменилась. Повторите запрос."
+        Exit Function
+    End If
+    If Left$(h.responseText, pos - 1) = "ADD_PRICE" Then
+        token = ""
+        If Not editing Then Err.Raise 5, , "Для правки нужен режим редактирования."
+        If Not ApprovedPriceRequest(q) Then Err.Raise 5, , "Уточните, нужно ли добавить цену по артикулу из прайса в новый столбец для всего выделения."
+        QueryV2 = AddPrice(area, undo)
+        Exit Function
+    End If
+    token = Left$(h.responseText, pos - 1)
+    QueryV2 = Mid$(h.responseText, pos + 1)
+    Exit Function
+Aborted:
+    QueryV2 = "Запрос отменён."
+End Function
+
+
+Private Function ApprovedPriceRequest(ByVal q As String) As Boolean
+    Dim rx As Object
+    Set rx = CreateObject("VBScript.RegExp")
+    rx.IgnoreCase = True
+    rx.Pattern = "^(добавь|подтяни|подставь|вставь) (цену|цены)( из| по| с) прайс[ау]?( по артикулу)?( в новый столбец)?[.! ]*$"
+    ApprovedPriceRequest = rx.Test(Trim$(q))
+End Function

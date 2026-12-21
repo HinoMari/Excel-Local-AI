@@ -39,7 +39,7 @@ Failed:
     UndoPreflight = Err.Description
 End Function
 
-Private Function UndoTargets(ByVal commands As String, ByVal origin As Worksheet) As Collection
+Private Function UndoTargets(ByVal commands As String, ByVal origin As Worksheet, Optional ByVal maxCells As Long = 10000) As Collection
     Dim item As Variant, fields() As String, action As String, address As String
     Dim sheet As Worksheet, target As Range, cell As Range, table As ListObject, pivot As PivotTable
     Dim count As Double, merged As Variant
@@ -68,7 +68,7 @@ Private Function UndoTargets(ByVal commands As String, ByVal origin As Worksheet
                 Set target = sheet.Range(address)
                 count = count + target.CountLarge
                 merged = target.MergeCells
-                If Not target.Parent Is sheet Or target.Areas.Count <> 1 Or IsNull(merged) Or count > 10000 Or UndoTargets.Count >= 64 Then _
+                If Not target.Parent Is sheet Or target.Areas.Count <> 1 Or IsNull(merged) Or count > maxCells Or UndoTargets.Count >= 64 Then _
                     Err.Raise 5, , "Этот диапазон нельзя сохранить для отмены. Сузьте область правок."
                 If merged Then Err.Raise 5, , "Для объединённых ячеек откат пока недоступен."
                 If sheet.ProtectContents Then Err.Raise 5, , "Лист защищён от изменений."
@@ -125,11 +125,11 @@ Private Sub RestoreUndoRanges()
     Application.CutCopyMode = False
 End Sub
 
-Public Function ApplyReversible(ByVal commands As String, ByVal origin As Worksheet) As String
+Public Function ApplyReversible(ByVal commands As String, ByVal origin As Worksheet, Optional ByVal maxCells As Long = 10000) As String
     Dim targets As Collection, priorSelection As Object, counts() As String, result As String
     Dim applying As Boolean, message As String
     On Error GoTo Failed
-    Set targets = UndoTargets(commands, origin)
+    Set targets = UndoTargets(commands, origin, maxCells)
     Dim previousUpdating As Boolean, priorCell As Range
     previousUpdating = Application.ScreenUpdating
     Set priorSelection = Application.Selection
