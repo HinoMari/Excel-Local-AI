@@ -5,6 +5,7 @@ import secrets
 from threading import Lock
 from time import monotonic
 from planner import make_plan
+from arithmetic import expression, evaluate
 
 comparisons = {"=": operator.eq, "!=": operator.ne, "<": operator.lt, ">": operator.gt,
                "<=": operator.le, ">=": operator.ge}
@@ -44,9 +45,12 @@ def process(payload, planner=make_plan):
         r"у него|у нее|у неё|эт(от|ого|ой|ом)|найденн|сколько он|из них|"
         r"той же|только что нашли|предыдущего ответа", message, re.I)
     refinement = re.search(r"а теперь|теперь только|среди|из них", message, re.I)
-    allowed = ["list", "count", "maximum", "minimum", "clarify"]
+    allowed = ["calculate", "list", "count", "maximum", "minimum", "clarify"]
     if payload.get("mode") == "edit":
         allowed.extend(["add_price", "sort"])
+    calculation_followup = previous and previous[2].get("operation") == "calculate" and re.search(r"все|всех|этим|запиши|заполни|итог|сумм", message, re.I)
+    if calculation_followup:
+        reference = None
     if reference and not refinement:
         if not previous or previous[3] is None:
             return "", "Уточните номер нужной записи."
@@ -56,11 +60,29 @@ def process(payload, planner=make_plan):
         if payload.get("mode") != "edit":
             return "", "Переключитесь в режим редактирования для сортировки."
         allowed = ["sort", "clarify"]
-    plan = planner({"headers": headers, "examples": values[:3], "request": message,
+    if calculation_followup:
+        plan = previous[2]
+    else:
+        plan = planner({"headers": headers, "examples": values[:3], "request": message,
                     "mode": payload.get("mode", "analysis"), "allowed": allowed,
                     "selected_record": dict(zip(previous[3][::2], previous[3][1::2])) if previous and previous[3] else None,
                     "previous": previous[2] if previous and (reference or refinement) else None})
     op = plan["operation"]
+    if op == "calculate":
+        tree = expression(plan["expression"],headers)
+        answers = [evaluate(tree,row) for row in rows]
+        token = secrets.token_hex(16)
+        with lock:
+            history[token] = (now+7200,scope,plan,None)
+        destination = re.search(r"столб(?:ец|це)\s+([A-Za-z]{1,3})\b", message, re.I)
+        if destination and re.search(r"заполн|запиши", message, re.I):
+            if payload.get("mode") != "edit":
+                return token, "Расчёт сохранён. Переключитесь в редактирование и повторите просьбу записать результат."
+            return "WRITE", destination[1].upper()+"|"+",".join(format(v,".15g") for v in answers)
+        output = [f"Строка {i+1}: {v:g}" for i,v in enumerate(answers[:200])]
+        output.append(f"Рассчитано строк: {len(answers)}. Итого: {sum(answers):g}")
+        return token, "\r\n".join(output)
+
     if sorting and op not in ("sort", "clarify"):
         raise ValueError("План не соответствует запросу сортировки.")
     if op == "sort":

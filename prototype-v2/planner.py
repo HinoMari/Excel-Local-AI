@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.request import Request, urlopen
 
 OPERATIONS = {
+    "calculate": ["expression"],
     "list": ["fields", "where"],
     "count": ["where"],
     "maximum": ["field", "fields", "where"],
@@ -26,6 +27,10 @@ def validate(plan, headers):
         return plan
     if op == "sort" and plan["direction"] not in ("ascending", "descending"):
         raise ValueError("Неизвестный порядок сортировки.")
+    if op == "calculate":
+        from arithmetic import expression
+        expression(plan["expression"], headers)
+        return plan
     fields = plan.get("fields", [])
     if not isinstance(fields, list) or ("fields" in plan and not fields):
         raise ValueError("Укажите возвращаемые поля.")
@@ -59,6 +64,7 @@ def make_plan(payload):
                     + json.dumps(OPERATIONS) + ". fields — список заголовков, field — один заголовок. "
                     "where — null или {field,operator,value}, группы {all:[...]} и {any:[...]}. "
                     "follow означает поля предыдущей найденной записи. Для добавления столбца цены из прайса по артикулу в режиме edit используй add_price. Для остальных правок используй clarify. У самостоятельного вопроса свои условия. Если условия не указаны, where строго null. Никогда не заимствуй ограничения из примеров значений. Числа в условиях переписывай точно. Больше означает >, не меньше означает >=. Пример: «сколько единиц дороже 7» при поле Цена: {\"operation\":\"count\",\"where\":{\"field\":\"Цена\",\"operator\":\">\",\"value\":7}}. Вопрос о цене ранее найденной записи требует follow с полем цены. Не ищи новый максимум для такого вопроса.")
+    instructions += """ Для расчёта по каждой строке используй calculate, expression — арифметика с полями вида col["Заголовок"]. Поддерживаются + - * / и скобки. Все строки означают всю таблицу, уточнение товара не нужно. previous может содержать незавершённую просьбу. """
     instructions += " Для сортировки строк используй sort, field и direction ascending или descending. Для запроса сортировки list недопустим. При вопросе о товаре fields обязательно содержит заголовок товара. При follow возвращай цену, когда вопрос о стоимости. selected_record содержит однозначно найденную запись по ключу. Если selected_record указан, вопрос «сколько он стоит» требует follow и поле цены, уточнение товара не требуется. При отсутствии явных условий where=null. Условия только в формате field/operator/value."
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\ExcelAIAssistantLocal") as settings:
@@ -78,7 +84,7 @@ def make_plan(payload):
         props = {"operation": {"type": "string", "enum": [action]}}
         for key in keys:
             props[key] = {"field": col, "fields": {"type": "array", "items": col, "minItems": 1},
-                          "where": {"anyOf":[{"type":"null"},group]}, "question": {"type": "string"}, "direction": {"type":"string","enum":["ascending","descending"]}}[key]
+                          "where": {"anyOf":[{"type":"null"},group]}, "question": {"type": "string"}, "direction": {"type":"string","enum":["ascending","descending"]}, "expression":{"type":"string"}}[key]
         variants.append({"type": "object", "properties": props, "required": list(props), "additionalProperties": False})
     body["response_format"] = {"type": "json_schema", "json_schema": {"name": "excel_plan", "schema": {"anyOf": variants}}}
     req = Request("http://127.0.0.1:1234/v1/chat/completions", json.dumps(body).encode(),

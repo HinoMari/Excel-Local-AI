@@ -1,6 +1,6 @@
 Option Explicit
 
-Private Const base As String = "http://127.0.0.1:12411"
+Private Const base As String = "http://127.0.0.1:12412"
 Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal ms As Long)
 Private token As String
 Private cancelled As Boolean
@@ -45,7 +45,7 @@ Private Function Online() As Boolean
     h.setTimeouts 200, 200, 200, 200
     h.Open "GET", base & "/health", False
     h.Send
-    Online = h.responseText = "ExcelLocalAI/2.0-compatible"
+    Online = h.responseText = "ExcelLocalAI/2.0-arithmetic"
 End Function
 
 Public Function QueryV2(ByVal q As String, ByVal form As Object, ByVal editing As Boolean, ByRef undo As Boolean) As String
@@ -55,17 +55,6 @@ Public Function QueryV2(ByVal q As String, ByVal form As Object, ByVal editing A
     Set area = Selection
     If area.CountLarge = 1 Then Set area = ActiveSheet.UsedRange
     If area.Areas.Count <> 1 Or area.Rows.Count < 2 Or area.CountLarge > 250000 Then Err.Raise 5, , "Выберите таблицу с заголовками до 250 000 ячеек."
-    Dim nativeAnswer As String
-    nativeAnswer = ClarifyAction(q)
-    If Len(nativeAnswer) > 0 Then
-        QueryV2 = nativeAnswer
-        Exit Function
-    End If
-    ' Preserve the tested RC1 catalogue during the structured-plan migration.
-    If RouteAction(q, editing, nativeAnswer, undo) Then
-        QueryV2 = nativeAnswer
-        Exit Function
-    End If
     scope = area.Parent.Parent.FullName & "|" & area.Parent.CodeName & "|" & area.Address
     If Not Online() Then
         Shell """" & ThisWorkbook.Path & "\ExcelLocalAI.exe""", vbHide
@@ -112,6 +101,27 @@ Public Function QueryV2(ByVal q As String, ByVal form As Object, ByVal editing A
     If form.ScopeChanged Then
         token = ""
         QueryV2 = "Область изменилась. Повторите запрос."
+        Exit Function
+    End If
+    If Left$(h.responseText, pos - 1) = "WRITE" Then
+        Dim writeArgs() As String, numbers() As String, target As Range, writeCommands As String, rowIndex As Long
+        If Not editing Then Err.Raise 5
+        writeArgs = Split(Mid$(h.responseText, pos + 1), "|")
+        If UBound(writeArgs) <> 1 Then Err.Raise 5
+        Set target = area.Parent.Range(writeArgs(0) & area.Row + 1).Resize(area.Rows.Count - 1)
+        If Application.Intersect(target, area) Is Nothing Then Err.Raise 5, , "Назначение вне выделения."
+        If Application.Intersect(target, area).Address <> target.Address Then Err.Raise 5
+        If Application.CountA(target) > 0 Then Err.Raise 5, , "Столбец содержит данные. Уточните замену."
+        numbers = Split(writeArgs(1), ",")
+        If UBound(numbers) + 1 <> target.Rows.Count Then Err.Raise 5
+        If target.Rows.Count > 64 Then Err.Raise 5, , "Для этой тестовой записи поддерживается до 64 строк."
+        For rowIndex = 0 To UBound(numbers)
+            If Not IsNumeric(Replace(numbers(rowIndex), ".", Application.DecimalSeparator)) Then Err.Raise 5
+            writeCommands = writeCommands & "SET_VALUE|" & target.Cells(rowIndex + 1).Address & "|" & Replace(numbers(rowIndex), ".", Application.DecimalSeparator) & vbLf
+        Next
+        QueryV2 = ApplyReversible(writeCommands, area.Parent)
+        undo = QueryV2 Like "Выполнено действий: * из *"
+        token = ""
         Exit Function
     End If
     If Left$(h.responseText, pos - 1) = "SORT" Then
