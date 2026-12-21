@@ -58,4 +58,3 @@ if($sheet.Range('A2').Value2 -ne 10001){throw 'Отмена не восстан�
 }
 'Сортировка, связи строк и отмена проверены.'
 }finally{if($b){$b.Close($false)};$add.Close($false);$x.DisplayAlerts=$false;$x.Quit()}
-
