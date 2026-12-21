@@ -1,4 +1,4 @@
-﻿param([Parameter(Mandatory)][string]$Package)
+﻿param([Parameter(Mandatory)][string]$Package, [int]$First = 1)
 [GC]::Collect()
 [GC]::WaitForPendingFinalizers()
 $ErrorActionPreference='Stop'
@@ -48,7 +48,7 @@ function Record($group,$n,$q,$r,$ok,$timer){
 }
 $sh=$b.Worksheets.Add();$sh.Name='Заказы V2'
 foreach($pair in @('B4|Заказ','C4|Товар','D4|Скидка','E4|Цена','F4|Количество','G4|Артикул')){$a,$v=$pair -split '\|';$sh.Range($a).Value2=$v}
-for($n=1;$n -le 15;$n++){
+for($n=$First;$n -le 15;$n++){
  $size=@(30,500,10000)[($n-1)%3]
  $winner=($n*7)%$size
  $sh.UsedRange.ClearContents()

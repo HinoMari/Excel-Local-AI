@@ -1,6 +1,6 @@
 Option Explicit
 
-Private Const base As String = "http://127.0.0.1:12412"
+Private Const base As String = "http://127.0.0.1:12422"
 Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal ms As Long)
 Private token As String
 Private cancelled As Boolean
@@ -45,7 +45,7 @@ Private Function Online() As Boolean
     h.setTimeouts 200, 200, 200, 200
     h.Open "GET", base & "/health", False
     h.Send
-    Online = h.responseText = "ExcelLocalAI/2.0-arithmetic"
+    Online = h.responseText = "ExcelLocalAI/2.0-workflows-rc"
 End Function
 
 Public Function QueryV2(ByVal q As String, ByVal form As Object, ByVal editing As Boolean, ByRef undo As Boolean) As String
@@ -103,6 +103,37 @@ Public Function QueryV2(ByVal q As String, ByVal form As Object, ByVal editing A
         QueryV2 = "Область изменилась. Повторите запрос."
         Exit Function
     End If
+    If Left$(h.responseText, pos - 1) = "TABLE" Then
+        Dim tableRows() As String, tableCells() As String, tableData() As Variant, r As Long, c As Long, width As Long, title As String, suffix As Long, existing As Object
+        If Not editing Then Err.Raise 5
+        tableRows = Split(Mid$(h.responseText, pos + 1), vbLf)
+        width = UBound(Split(tableRows(0), vbTab)) + 1
+        ReDim tableData(1 To UBound(tableRows) + 1, 1 To width)
+        For r = 0 To UBound(tableRows)
+            tableCells = Split(tableRows(r), vbTab)
+            If UBound(tableCells) + 1 <> width Then Err.Raise 5
+            For c = 0 To UBound(tableCells)
+                If Left$(tableCells(c), 2) = "n:" Then
+                    tableData(r + 1, c + 1) = CDbl(Replace(Mid$(tableCells(c), 3), ".", Application.DecimalSeparator))
+                Else
+                    tableData(r + 1, c + 1) = Mid$(tableCells(c), 3)
+                End If
+            Next
+        Next
+        suffix = 1
+        Do
+            title = "Результат AI " & suffix
+            Set existing = Nothing
+            On Error Resume Next
+            Set existing = area.Parent.Parent.Sheets(title)
+            On Error GoTo 0
+            If existing Is Nothing Then Exit Do
+            suffix = suffix + 1
+        Loop
+        QueryV2 = PublishLocalSheet(area.Parent, title, tableData, undo)
+        token = ""
+        Exit Function
+    End If
     If Left$(h.responseText, pos - 1) = "WRITE" Then
         Dim writeArgs() As String, numbers() As String, target As Range, writeCommands As String, rowIndex As Long
         If Not editing Then Err.Raise 5
@@ -114,12 +145,12 @@ Public Function QueryV2(ByVal q As String, ByVal form As Object, ByVal editing A
         If Application.CountA(target) > 0 Then Err.Raise 5, , "Столбец содержит данные. Уточните замену."
         numbers = Split(writeArgs(1), ",")
         If UBound(numbers) + 1 <> target.Rows.Count Then Err.Raise 5
-        If target.Rows.Count > 64 Then Err.Raise 5, , "Для этой тестовой записи поддерживается до 64 строк."
+
         For rowIndex = 0 To UBound(numbers)
             If Not IsNumeric(Replace(numbers(rowIndex), ".", Application.DecimalSeparator)) Then Err.Raise 5
-            writeCommands = writeCommands & "SET_VALUE|" & target.Cells(rowIndex + 1).Address & "|" & Replace(numbers(rowIndex), ".", Application.DecimalSeparator) & vbLf
         Next
-        QueryV2 = ApplyReversible(writeCommands, area.Parent)
+        writeCommands = "LOCAL_WRITE|" & target.Address & "|" & writeArgs(1)
+        QueryV2 = ApplyReversible(writeCommands, area.Parent, 100000)
         undo = QueryV2 Like "Выполнено действий: * из *"
         token = ""
         Exit Function

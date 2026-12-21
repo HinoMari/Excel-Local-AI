@@ -55,7 +55,7 @@ Private Function UndoTargets(ByVal commands As String, ByVal origin As Worksheet
                     Set sheet = origin.Parent.Worksheets(fields(1))
                 Case "FILL_DOWN", "FILL_RIGHT"
                     address = fields(1) & ":" & fields(2)
-                Case "LOCAL_SORT", "LOCAL_TRIM", "LOCAL_HEADING", "LOCAL_HIGHLIGHT", "LOCAL_MONEY", _
+                Case "LOCAL_WRITE", "LOCAL_SORT", "LOCAL_TRIM", "LOCAL_HEADING", "LOCAL_HIGHLIGHT", "LOCAL_MONEY", _
                      "SET_VALUE", "SET_FORMULA", "CLEAR_CONTENTS", "SORT", _
                      "UPPER_CASE", "LOWER_CASE", "PROPER_CASE", _
                      "BOLD", "ITALIC", "UNDERLINE", "STRIKETHROUGH", _

@@ -41,20 +41,33 @@ def process(payload, planner=make_plan):
     if previous and previous[1] != scope:
         previous = None
     message = payload["request"]
+    if previous and len(previous) > 4 and re.search(r"новый лист|новом листе|отдельный лист|оформи отчет|оформи отчёт", message, re.I):
+        if payload.get("mode") != "edit":
+            return payload.get("previous", ""), "Результат сохранён. Переключитесь в редактирование и повторите просьбу создать лист."
+        table = previous[4]
+        if any("\t" in str(cell) or "\n" in str(cell) or "\r" in str(cell) for row in table for cell in row):
+            raise ValueError("Для экспорта значения не должны содержать переводы строк и табуляцию.")
+        return "TABLE", "\n".join("\t".join(("n:" + str(cell)) if type(cell) in (float,int) else ("s:" + str(cell)) for cell in row) for row in table)
+
+    if previous and previous[2].get("operation") == "pending":
+        message = previous[2]["request"] + "\nУточнение пользователя: " + message
+        previous = None
     reference = re.search(
         r"у него|у нее|у неё|эт(от|ого|ой|ом)|найденн|сколько он|из них|"
         r"той же|только что нашли|предыдущего ответа", message, re.I)
     refinement = re.search(r"а теперь|теперь только|среди|из них", message, re.I)
-    allowed = ["calculate", "list", "count", "maximum", "minimum", "clarify"]
+    allowed = ["group", "calculate", "list", "count", "maximum", "minimum", "clarify"]
     if payload.get("mode") == "edit":
         allowed.extend(["add_price", "sort"])
-    calculation_followup = previous and previous[2].get("operation") == "calculate" and re.search(r"все|всех|этим|запиши|заполни|итог|сумм", message, re.I)
+    calculation_followup = previous and previous[2].get("operation") == "calculate" and re.search(r"^(для всех|все строки|всех строк|заполни этим|запиши этим|запиши результат|заполни результат|итог|сумма|покажи итог)", message, re.I)
     if calculation_followup:
         reference = None
     if reference and not refinement:
         if not previous or previous[3] is None:
             return "", "Уточните номер нужной записи."
         allowed = ["follow", "clarify"]
+    if refinement and previous:
+        allowed = [previous[2]["operation"], "clarify"]
     sorting = re.search(r"сортир|сортиров|упорядоч", message, re.I)
     if sorting:
         if payload.get("mode") != "edit":
@@ -68,6 +81,22 @@ def process(payload, planner=make_plan):
                     "selected_record": dict(zip(previous[3][::2], previous[3][1::2])) if previous and previous[3] else None,
                     "previous": previous[2] if previous and (reference or refinement) else None})
     op = plan["operation"]
+    if op == "group":
+        tree = expression(plan["expression"], headers)
+        totals = {}
+        counts = {}
+        for row in rows:
+            if matches(row, plan["where"]):
+                key = str(row[plan["field"]])
+                totals[key] = totals.get(key, 0) + evaluate(tree, row)
+                counts[key] = counts.get(key, 0) + 1
+        ordered = sorted(totals, key=lambda k: totals[k], reverse=True)
+        token = secrets.token_hex(16)
+        table = [[plan["field"], "Сумма", "Число строк"]] + [[key, totals[key], counts[key]] for key in ordered]
+        table.append(["Итого", sum(totals.values()), sum(counts.values())])
+        with lock:
+            history[token] = (now+7200, scope, plan, None, table)
+        return token, "\r\n".join(f"{key}: {totals[key]:.2f} · строк {counts[key]}" for key in ordered) + f"\r\nИтого: {sum(totals.values()):.2f}"
     if op == "calculate":
         tree = expression(plan["expression"],headers)
         answers = [evaluate(tree,row) for row in rows]
@@ -94,7 +123,10 @@ def process(payload, planner=make_plan):
             return "", "Переключитесь в режим редактирования."
         return "ADD_PRICE", ""
     if op == "clarify":
-        return payload.get("previous", ""), plan["question"]
+        token = secrets.token_hex(16)
+        with lock:
+            history[token] = (now+7200, scope, {"operation":"pending","request":message,"question":plan["question"]},None)
+        return token, plan["question"]
     if op == "follow":
         if not previous or previous[3] is None:
             return "", "Уточните номер нужной записи."
@@ -135,5 +167,5 @@ def process(payload, planner=make_plan):
     answer.append(f"Совпадений: {len(rows)}")
     token = secrets.token_hex(16)
     with lock:
-        history[token] = (now + 7200, scope, plan, key)
+        history[token] = (now + 7200, scope, previous[2] if op == "follow" and previous else plan, key, [fields] + [[r[h] for h in fields] for r in rows])
     return token, "\r\n".join(answer)

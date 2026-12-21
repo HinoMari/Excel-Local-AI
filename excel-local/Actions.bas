@@ -163,6 +163,22 @@ Public Function RouteAction(ByVal q As String, ByVal editing As Boolean, ByRef a
         answer = "Чтобы ограничить правку, выделите нужные строки и укажите операцию отдельно."
         Exit Function
     End If
+    If editing And Has(q, "умнож.*цен.*количеств|цен.*умнож.*количеств") And Has(q, "заполн") And Not Has(q, "скидк|себестоим|прибыл|лимит|если|больше|меньше") Then
+        Set rx = CreateObject("VBScript.RegExp")
+        rx.Pattern = "столб(ец|це) +([a-z]{1,3})([^a-z0-9]|$)"
+        If rx.Test(q) Then
+            Dim destination As Range, destCol As Long
+            destCol = area.Parent.Range(rx.Execute(q)(0).SubMatches(1) & "1").Column
+            Set destination = area.Parent.Cells(area.Row, destCol).Resize(area.Rows.Count, 1)
+            If Application.Intersect(destination, area) Is Nothing Then Err.Raise 5, , "Столбец назначения вне выделенной таблицы."
+            If Application.Intersect(destination, area).Address <> destination.Address Then Err.Raise 5
+            If destCol = area.Column + Field(area, "цена|цена продажи") - 1 Or destCol = area.Column + Field(area, "количество|кол-во") - 1 Then Err.Raise 5, , "Столбец назначения содержит исходную цену или количество. Выберите столбец результата."
+            If Application.CountA(destination.Offset(1).Resize(destination.Rows.Count - 1)) > 0 Then Err.Raise 5, , "Столбец назначения уже содержит данные. Уточните, нужно ли их заменить."
+            formula = "=" & ColumnRef(area, "цена|цена продажи") & "*" & ColumnRef(area, "количество|кол-во")
+            answer = FillColumn(destination, "", formula, undo)
+            Exit Function
+        End If
+    End If
     If editing And Has(q, "(добав|заполн|подтян|рассчитай)") And Has(q, "(в столбец|в столбце|в ячейку|начиная с) +[a-z]{1,3}([0-9]+|[^а-яa-z0-9]|$)") Then
         answer = "Указан отдельный адрес назначения. Выделите целевую таблицу и используйте название столбца, чтобы проверить границы записи."
         Exit Function
@@ -286,6 +302,9 @@ Public Function ExecuteLocalCommand(ByVal command As String, ByVal sheet As Work
     f = Split(command, "|")
     Set area = sheet.Range(f(1))
     Select Case f(0)
+        Case "LOCAL_WRITE"
+            ExecuteLocalCommand = WriteCalculatedColumn(area, Split(f(2), ","))
+            Exit Function
         Case "LOCAL_SORT"
             With sheet.Sort
                 .SortFields.Clear
@@ -707,4 +726,13 @@ NextOrder:
     answer = result & "Совпадений: " & n
     If Not countOnly And n > 200 Then answer = answer & " (показаны первые 200)"
     OrderSelection = True
+End Function
+
+
+Public Function WriteCalculatedColumn(ByVal target As Range, ByVal values As Variant) As String
+    Dim i As Long
+    For i = LBound(values) To UBound(values)
+        target.Cells(i + 1).Value2 = CDbl(Replace(values(i), ".", Application.DecimalSeparator))
+    Next
+    WriteCalculatedColumn = "Выполнено действий: 1 из 1"
 End Function

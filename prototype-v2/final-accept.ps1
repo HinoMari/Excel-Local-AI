@@ -67,5 +67,3 @@ $b.Activate();$sheet.Activate();$sheet.UsedRange.Select()
 $r=Ask 'У какого товара самая большая скидка?'
 SaveResult 'Повторный запрос после смены книги' ($r -match 'Бумага') $r
 }finally{if($b){$b.Close($false)};$add.Close($false);$x.DisplayAlerts=$false;$x.Quit()}
-
-
