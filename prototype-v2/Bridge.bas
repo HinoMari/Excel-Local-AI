@@ -1,6 +1,6 @@
 Option Explicit
 
-Private Const base As String = "http://127.0.0.1:12426"
+Private Const base As String = "http://127.0.0.1:12427"
 Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal ms As Long)
 Private token As String
 Private cancelled As Boolean
@@ -45,7 +45,7 @@ Private Function Online() As Boolean
     h.setTimeouts 200, 200, 200, 200
     h.Open "GET", base & "/health", False
     h.Send
-    Online = h.responseText = "ExcelLocalAI/2.0-workflows-clear"
+    Online = h.responseText = "ExcelLocalAI/2.1-duckdb-dev"
 End Function
 
 Public Function QueryV2(ByVal q As String, ByVal form As Object, ByVal editing As Boolean, ByRef undo As Boolean) As String
