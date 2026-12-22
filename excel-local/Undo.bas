@@ -55,7 +55,7 @@ Private Function UndoTargets(ByVal commands As String, ByVal origin As Worksheet
                     Set sheet = origin.Parent.Worksheets(fields(1))
                 Case "FILL_DOWN", "FILL_RIGHT"
                     address = fields(1) & ":" & fields(2)
-                Case "LOCAL_WRITE", "LOCAL_SORT", "LOCAL_TRIM", "LOCAL_HEADING", "LOCAL_HIGHLIGHT", "LOCAL_MONEY", _
+                Case "LOCAL_FORMULA", "LOCAL_WRITE", "LOCAL_SORT", "LOCAL_TRIM", "LOCAL_HEADING", "LOCAL_HIGHLIGHT", "LOCAL_MONEY", _
                      "SET_VALUE", "SET_FORMULA", "CLEAR_CONTENTS", "SORT", _
                      "UPPER_CASE", "LOWER_CASE", "PROPER_CASE", _
                      "BOLD", "ITALIC", "UNDERLINE", "STRIKETHROUGH", _
@@ -220,7 +220,7 @@ Failed:
     If Not addedSheet Is Nothing Then Application.DisplayAlerts = alerts
     MsgBox "Не удалось отменить изменения: " & Err.Description, vbExclamation
 End Sub
-Public Function PublishLocalSheet(ByVal origin As Worksheet, ByVal title As String, ByRef data As Variant, ByRef undo As Boolean) As String
+Public Function PublishLocalSheet(ByVal origin As Worksheet, ByVal title As String, ByRef data As Variant, ByRef undo As Boolean, Optional ByVal formulaGrid As Variant) As String
     Dim item As Object, target As Worksheet, body As Range, before As Boolean, failure As String
     For Each item In origin.Parent.Sheets
         If StrComp(item.Name, title, vbTextCompare) = 0 Then Err.Raise 5, , "Лист «" & title & "» уже существует. Выберите другое имя."
@@ -237,6 +237,13 @@ Public Function PublishLocalSheet(ByVal origin As Worksheet, ByVal title As Stri
         Next
     Next
     body.Value2 = data
+    If Not IsMissing(formulaGrid) Then
+        For r = 1 To UBound(formulaGrid)
+            For col = 1 To UBound(formulaGrid, 2)
+                If Not IsEmpty(formulaGrid(r, col)) Then body.Cells(r, col).Formula = formulaGrid(r, col)
+            Next
+        Next
+    End If
     For col = 1 To body.Columns.Count
         If body.Cells(1, col).Value2 = "Дата" Then body.Columns(col).NumberFormat = "dd.mm.yyyy"
     Next

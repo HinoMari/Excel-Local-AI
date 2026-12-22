@@ -5,7 +5,7 @@ from conditions import explicit_conditions
 
 class WorkflowTests(unittest.TestCase):
     def setUp(self):
-        self.p=dict(scope="new",headers=["Заказ","Город","Цена","Количество","Скидка"],rows=[[91,"A",13,4,.2],[92,"B",9,2,0],[93,"A",20,3,.1]],request="сгруппируй")
+        self.p=dict(scope="new",source=dict(sheet="Данные",row=1,column=1,count=4),headers=["Заказ","Город","Цена","Количество","Скидка"],rows=[[91,"A",13,4,.2],[92,"B",9,2,0],[93,"A",20,3,.1]],request="сгруппируй")
     def test_group_export(self):
         plan=dict(operation="group",field="Город",expression='col["Цена"]*col["Количество"]*(1-col["Скидка"])',where=None)
         t,a=process(self.p,lambda _:validate(plan,self.p["headers"]))
@@ -13,7 +13,7 @@ class WorkflowTests(unittest.TestCase):
         self.p.update(previous=t,request="оформи отчет на новом листе",mode="edit")
         t,a=process(self.p,lambda _:self.fail())
         self.assertEqual(t,"TABLE")
-        self.assertIn("s:Итого\tn:113.6\tn:3",a)
+        self.assertIn("s:Итого\tf:=SUM(B2:B3)\tf:=SUM(C2:C3)",a)
     def test_two_comparisons_in_one_sentence(self):
         c=explicit_conditions("Число записей, у которых количество больше 1 и цена больше 55?",self.p["headers"])
         self.assertEqual(len(c),2)

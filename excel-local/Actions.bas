@@ -302,6 +302,8 @@ Public Function ExecuteLocalCommand(ByVal command As String, ByVal sheet As Work
     f = Split(command, "|")
     Set area = sheet.Range(f(1))
     Select Case f(0)
+        Case "LOCAL_FORMULA"
+            area.FormulaR1C1 = f(2)
         Case "LOCAL_WRITE"
             ExecuteLocalCommand = WriteCalculatedColumn(area, Split(f(2), ","))
             Exit Function

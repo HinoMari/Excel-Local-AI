@@ -34,3 +34,15 @@ def evaluate(tree, row):
     if not math.isfinite(result):
         raise ValueError("Недопустимый результат вычисления.")
     return result
+import ast
+
+def excel_expression(text, headers):
+    tree = expression(text, headers)
+    def render(node):
+        if isinstance(node, ast.Constant):
+            return str(node.value)
+        if isinstance(node, ast.Subscript):
+            return "RC[" + str(headers.index(node.slice.value)) + "]"
+        symbols = {ast.Add:"+",ast.Sub:"-",ast.Mult:"*",ast.Div:"/"}
+        return "(" + render(node.left) + symbols[type(node.op)] + render(node.right) + ")"
+    return render(tree)

@@ -30,7 +30,7 @@ class ArithmeticTests(unittest.TestCase):
         t,a=process(p,lambda _:self.fail("Уточнение не должно пересчитывать намерение моделью"))
         p.update(previous=t,request="заполни этим столбец F",mode="edit")
         t,a=process(p,lambda _:self.fail("Запись использует сохранённое выражение"))
-        self.assertEqual((t,a),("WRITE","F|56,0"))
+        self.assertEqual((t,a),("FORMULA","F|(RC[0]*RC[1])"))
 
 if __name__=="__main__":
     unittest.main()

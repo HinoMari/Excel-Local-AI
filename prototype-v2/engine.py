@@ -5,7 +5,7 @@ import secrets
 from threading import Lock
 from time import monotonic
 from planner import make_plan
-from arithmetic import expression, evaluate
+from arithmetic import expression, evaluate, excel_expression
 
 comparisons = {"=": operator.eq, "!=": operator.ne, "<": operator.lt, ">": operator.gt,
                "<=": operator.le, ">=": operator.ge}
@@ -45,9 +45,12 @@ def process(payload, planner=make_plan):
         if payload.get("mode") != "edit":
             return payload.get("previous", ""), "Результат сохранён. Переключитесь в редактирование и повторите просьбу создать лист."
         table = previous[4]
+        if previous[2]["operation"] == "group":
+            from formula_output import group_formulas
+            table = group_formulas(previous[2], headers, payload["source"], [list(row) for row in table])
         if any("\t" in str(cell) or "\n" in str(cell) or "\r" in str(cell) for row in table for cell in row):
             raise ValueError("Для экспорта значения не должны содержать переводы строк и табуляцию.")
-        return "TABLE", "\n".join("\t".join(("n:" + str(cell)) if type(cell) in (float,int) else ("s:" + str(cell)) for cell in row) for row in table)
+        return "TABLE", "\n".join("\t".join(("n:" + str(cell)) if type(cell) in (float,int) else ("f:" + cell["formula"]) if isinstance(cell,dict) and set(cell)=={"formula"} else ("s:" + str(cell)) for cell in row) for row in table)
 
     if previous and previous[2].get("operation") == "pending":
         message = previous[2]["request"] + "\nУточнение пользователя: " + message
@@ -107,7 +110,7 @@ def process(payload, planner=make_plan):
         if destination and re.search(r"заполн|запиши", message, re.I):
             if payload.get("mode") != "edit":
                 return token, "Расчёт сохранён. Переключитесь в редактирование и повторите просьбу записать результат."
-            return "WRITE", destination[1].upper()+"|"+",".join(format(v,".15g") for v in answers)
+            return "FORMULA", destination[1].upper()+"|"+excel_expression(plan["expression"],headers)
         output = [f"Строка {i+1}: {v:g}" for i,v in enumerate(answers[:200])]
         output.append(f"Рассчитано строк: {len(answers)}. Итого: {sum(answers):g}")
         return token, "\r\n".join(output)
