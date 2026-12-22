@@ -61,7 +61,7 @@ def process(payload, planner=make_plan):
     refinement = re.search(r"а теперь|теперь только|среди|из них", message, re.I)
     allowed = ["group", "calculate", "list", "count", "maximum", "minimum", "clarify"]
     if payload.get("mode") == "edit":
-        allowed.extend(["add_price", "sort"])
+        allowed.extend(["add_price", "sort", "clear"])
     calculation_followup = previous and previous[2].get("operation") == "calculate" and re.search(r"^(для всех|все строки|всех строк|заполни этим|запиши этим|запиши результат|заполни результат|итог|сумма|покажи итог)", message, re.I)
     if calculation_followup:
         reference = None
@@ -71,6 +71,11 @@ def process(payload, planner=make_plan):
         allowed = ["follow", "clarify"]
     if refinement and previous:
         allowed = [previous[2]["operation"], "clarify"]
+    clearing = re.search(r"удали|очисти|очистить|убери", message, re.I) and re.search(r"([A-Za-z]{1,3}[1-9][0-9]*)\s*[-:]\s*([A-Za-z]{1,3}[1-9][0-9]*)", message)
+    if clearing:
+        if payload.get("mode") != "edit":
+            return "", "Переключитесь в режим редактирования для очистки ячеек."
+        allowed = ["clear", "clarify"]
     sorting = re.search(r"сортир|сортиров|упорядоч", message, re.I)
     if sorting:
         if payload.get("mode") != "edit":
@@ -117,6 +122,13 @@ def process(payload, planner=make_plan):
 
     if sorting and op not in ("sort", "clarify"):
         raise ValueError("План не соответствует запросу сортировки.")
+    if op == "clear":
+        if not clearing or payload.get("mode") != "edit":
+            raise ValueError("Для очистки укажите точный диапазон.")
+        expected = clearing[1].upper()+":"+clearing[2].upper()
+        if plan["address"].upper() != expected:
+            raise ValueError("План очистки не совпадает с указанным диапазоном.")
+        return "CLEAR", expected
     if op == "sort":
         if payload.get("mode") != "edit":
             raise ValueError("Для сортировки нужен режим редактирования.")

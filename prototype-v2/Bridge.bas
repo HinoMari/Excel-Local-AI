@@ -1,6 +1,6 @@
 Option Explicit
 
-Private Const base As String = "http://127.0.0.1:12425"
+Private Const base As String = "http://127.0.0.1:12426"
 Private Declare PtrSafe Sub Sleep Lib "kernel32" (ByVal ms As Long)
 Private token As String
 Private cancelled As Boolean
@@ -45,7 +45,7 @@ Private Function Online() As Boolean
     h.setTimeouts 200, 200, 200, 200
     h.Open "GET", base & "/health", False
     h.Send
-    Online = h.responseText = "ExcelLocalAI/2.0-workflows-live"
+    Online = h.responseText = "ExcelLocalAI/2.0-workflows-clear"
 End Function
 
 Public Function QueryV2(ByVal q As String, ByVal form As Object, ByVal editing As Boolean, ByRef undo As Boolean) As String
@@ -101,6 +101,22 @@ Public Function QueryV2(ByVal q As String, ByVal form As Object, ByVal editing A
     If form.ScopeChanged Then
         token = ""
         QueryV2 = "Область изменилась. Повторите запрос."
+        Exit Function
+    End If
+    If Left$(h.responseText, pos - 1) = "CLEAR" Then
+        Dim clearTarget As Range, clearAddress As String, checkAddress As Object
+        If Not editing Then Err.Raise 5
+        clearAddress = Mid$(h.responseText, pos + 1)
+        Set checkAddress = CreateObject("VBScript.RegExp")
+        checkAddress.Pattern = "^[A-Z]{1,3}[1-9][0-9]*:[A-Z]{1,3}[1-9][0-9]*$"
+        If Not checkAddress.Test(clearAddress) Then Err.Raise 5
+        Set clearTarget = area.Parent.Range(clearAddress)
+        If Application.Intersect(clearTarget, area) Is Nothing Then Err.Raise 5, , "Диапазон очистки вне выделения."
+        If Application.Intersect(clearTarget, area).Address <> clearTarget.Address Then Err.Raise 5, , "Диапазон очистки выходит за выделение."
+        QueryV2 = ApplyReversible("CLEAR_CONTENTS|" & clearTarget.Address, area.Parent, 100000)
+        undo = QueryV2 Like "Выполнено действий: * из *"
+        token = ""
+        If undo Then QueryV2 = "Очищено содержимое " & clearTarget.Address(False, False) & "."
         Exit Function
     End If
     If Left$(h.responseText, pos - 1) = "TABLE" Then

@@ -12,6 +12,7 @@ OPERATIONS = {
     "maximum": ["field", "fields", "where"],
     "minimum": ["field", "fields", "where"],
     "add_price": [],
+    "clear": ["address"],
     "sort": ["field", "direction"],
     "follow": ["fields"],
     "clarify": ["question"],
@@ -25,6 +26,11 @@ def validate(plan, headers):
     if op == "clarify":
         if not isinstance(plan["question"], str) or not plan["question"].strip():
             raise ValueError("Требуется уточнение.")
+        return plan
+    if op == "clear":
+        import re
+        if not re.fullmatch(r"[A-Za-z]{1,3}[1-9][0-9]*:[A-Za-z]{1,3}[1-9][0-9]*", plan["address"]):
+            raise ValueError("Нужен точный прямоугольный диапазон.")
         return plan
     if op == "sort" and plan["direction"] not in ("ascending", "descending"):
         raise ValueError("Неизвестный порядок сортировки.")
@@ -70,7 +76,7 @@ def make_plan(payload):
                     "follow означает поля предыдущей найденной записи. Для добавления столбца цены из прайса по артикулу в режиме edit используй add_price. Для остальных правок используй clarify. У самостоятельного вопроса свои условия. Если условия не указаны, where строго null. Никогда не заимствуй ограничения из примеров значений. Числа в условиях переписывай точно. Больше означает >, не меньше означает >=. Пример: «сколько единиц дороже 7» при поле Цена: {\"operation\":\"count\",\"where\":{\"field\":\"Цена\",\"operator\":\">\",\"value\":7}}. Вопрос о цене ранее найденной записи требует follow с полем цены. Не ищи новый максимум для такого вопроса.")
     instructions += """ Условия городов записывай ровно как значения примеров: Москва, Тула. Для слова процентов значение дели на 100. Уточнение «а теперь среди» меняет where прежнего плана и сохраняет операцию и поля. """
     instructions += """ Для расчёта по каждой строке используй calculate, expression — арифметика с полями вида col["Заголовок"]. Поддерживаются + - * / и скобки. group означает сумму выражения отдельно для каждого значения field, с условиями where. Для группировки выручки по городам используй group, field города и выражение цены*количества*(1-скидка). Все строки означают всю таблицу, уточнение товара не нужно. previous может содержать незавершённую просьбу. """
-    instructions += " Для сортировки строк используй sort, field и direction ascending или descending. Для запроса сортировки list недопустим. При вопросе о товаре fields обязательно содержит заголовок товара. При follow возвращай цену, когда вопрос о стоимости. selected_record содержит однозначно найденную запись по ключу. Если selected_record указан, вопрос «сколько он стоит» требует follow и поле цены, уточнение товара не требуется. При отсутствии явных условий where=null. Условия только в формате field/operator/value."
+    instructions += " Если пользователь просит удалить все записи или содержимое явно указанного диапазона, используй clear, address в виде F2:F23. Это очистка ячеек, а не удаление строк, критерии отбора не нужны. Для сортировки строк используй sort, field и direction ascending или descending. Для запроса сортировки list недопустим. При вопросе о товаре fields обязательно содержит заголовок товара. При follow возвращай цену, когда вопрос о стоимости. selected_record содержит однозначно найденную запись по ключу. Если selected_record указан, вопрос «сколько он стоит» требует follow и поле цены, уточнение товара не требуется. При отсутствии явных условий where=null. Условия только в формате field/operator/value."
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\ExcelAIAssistantLocal") as settings:
             model = winreg.QueryValueEx(settings, "Model")[0]
@@ -89,7 +95,7 @@ def make_plan(payload):
         props = {"operation": {"type": "string", "enum": [action]}}
         for key in keys:
             props[key] = {"field": col, "fields": {"type": "array", "items": col, "minItems": 1},
-                          "where": {"anyOf":[{"type":"null"},group]}, "question": {"type": "string"}, "direction": {"type":"string","enum":["ascending","descending"]}, "expression":{"type":"string"}}[key]
+                          "where": {"anyOf":[{"type":"null"},group]}, "question": {"type": "string"}, "direction": {"type":"string","enum":["ascending","descending"]}, "expression":{"type":"string"}, "address":{"type":"string"}}[key]
         variants.append({"type": "object", "properties": props, "required": list(props), "additionalProperties": False})
     body["response_format"] = {"type": "json_schema", "json_schema": {"name": "excel_plan", "schema": {"anyOf": variants}}}
     req = Request("http://127.0.0.1:1234/v1/chat/completions", json.dumps(body).encode(),

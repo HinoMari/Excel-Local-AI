@@ -27,7 +27,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_GET(self):
-        self.send_text(200 if self.path == "/health" else 404, "ExcelLocalAI/2.0-workflows-live")
+        self.send_text(200 if self.path == "/health" else 404, "ExcelLocalAI/2.0-workflows-clear")
 
     def do_POST(self):
         if self.path != "/v2/query" or self.headers.get("Origin"):
@@ -42,4 +42,4 @@ class Handler(BaseHTTPRequestHandler):
             self.send_text(422, str(error))
 
 if __name__ == "__main__":
-    LocalServer(("127.0.0.1",12425),Handler).serve_until_idle()
+    LocalServer(("127.0.0.1",12426),Handler).serve_until_idle()
