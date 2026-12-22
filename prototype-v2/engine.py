@@ -4,6 +4,7 @@ import re
 import secrets
 from threading import Lock
 from time import monotonic
+from sql_engine import filter_rows, group_totals
 from planner import make_plan
 from arithmetic import expression, evaluate, excel_expression
 
@@ -91,14 +92,12 @@ def process(payload, planner=make_plan):
     op = plan["operation"]
     if op == "group":
         tree = expression(plan["expression"], headers)
-        totals = {}
-        counts = {}
-        for row in rows:
-            if matches(row, plan["where"]):
-                key = str(row[plan["field"]])
-                totals[key] = totals.get(key, 0) + evaluate(tree, row)
-                counts[key] = counts.get(key, 0) + 1
-        ordered = sorted(totals, key=lambda k: totals[k], reverse=True)
+        selected = filter_rows(rows, plan["where"])
+        groups = group_totals([str(row[plan["field"]]) for row in selected],
+                              [evaluate(tree, row) for row in selected])
+        ordered = [label for label, _, _ in groups]
+        totals = {label: amount for label, amount, _ in groups}
+        counts = {label: count for label, _, count in groups}
         token = secrets.token_hex(16)
         table = [[plan["field"], "Сумма", "Число строк"]] + [[key, totals[key], counts[key]] for key in ordered]
         table.append(["Итого", sum(totals.values()), sum(counts.values())])
@@ -150,13 +149,10 @@ def process(payload, planner=make_plan):
         if len(rows) != 1:
             return "", "Запись изменилась. Уточните её номер."
     else:
-        rows = [r for r in rows if matches(r, plan["where"])]
+        rows = filter_rows(rows, plan["where"])
     if op in ("maximum", "minimum"):
-        field = plan["field"]
-        rows = [r for r in rows if type(r[field]) in (int, float)]
-        if rows:
-            best = (max if op == "maximum" else min)(r[field] for r in rows)
-            rows = [r for r in rows if r[field] == best]
+        from sql_engine import extreme_rows
+        rows = extreme_rows(rows, plan["field"], op)
     key = None
     if len(rows) == 1:
         for h in headers:
