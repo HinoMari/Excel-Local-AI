@@ -77,6 +77,10 @@ def make_plan(payload):
     instructions += """ Условия городов записывай ровно как значения примеров: Москва, Тула. Для слова процентов значение дели на 100. Уточнение «а теперь среди» меняет where прежнего плана и сохраняет операцию и поля. """
     instructions += """ Для расчёта по каждой строке используй calculate, expression — арифметика с полями вида col["Заголовок"]. Поддерживаются + - * / и скобки. group означает сумму выражения отдельно для каждого значения field, с условиями where. Для группировки выручки по городам используй group, field города и выражение цены*количества*(1-скидка). Все строки означают всю таблицу, уточнение товара не нужно. previous может содержать незавершённую просьбу. """
     instructions += " Если пользователь просит удалить все записи или содержимое явно указанного диапазона, используй clear, address в виде F2:F23. Это очистка ячеек, а не удаление строк, критерии отбора не нужны. Для сортировки строк используй sort, field и direction ascending или descending. Для запроса сортировки list недопустим. При вопросе о товаре fields обязательно содержит заголовок товара. При follow возвращай цену, когда вопрос о стоимости. selected_record содержит однозначно найденную запись по ключу. Если selected_record указан, вопрос «сколько он стоит» требует follow и поле цены, уточнение товара не требуется. При отсутствии явных условий where=null. Условия только в формате field/operator/value."
+    from retrieval import retrieve
+    examples = retrieve(payload["request"], payload.get("allowed", OPERATIONS))
+    if examples:
+        instructions += " Примеры выбора операции. Используй поля и условия текущего запроса. " + json.dumps(examples, ensure_ascii=False)
     try:
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r"Software\ExcelAIAssistantLocal") as settings:
             model = winreg.QueryValueEx(settings, "Model")[0]
@@ -105,7 +109,9 @@ def make_plan(payload):
     if reply.startswith("```json") and reply.endswith("```"):
         reply = reply[7:-3].strip()
     plan = validate(json.loads(reply), headers)
-    if plan.get("operation") in ("list", "count", "maximum", "minimum", "group") and plan.get("where") is not None:
+    from conditions import explicit_conditions
+    mandatory = explicit_conditions(payload["request"], headers)
+    if not mandatory and plan.get("operation") in ("list", "count", "maximum", "minimum", "group") and plan.get("where") is not None:
         body["messages"].append({"role":"assistant","content":reply})
         body["messages"].append({"role":"user","content":"Проверь план относительно исходного запроса. Включи ВСЕ условия одновременно. Не пропускай статус, числовые пороги и обе границы интервала. Не добавляй условий, которых пользователь не задавал. Верни исправленный полный план в том же формате."})
         req = Request("http://127.0.0.1:1234/v1/chat/completions", json.dumps(body).encode(), {"Content-Type":"application/json"})
@@ -113,8 +119,6 @@ def make_plan(payload):
             result = json.load(response)["choices"][0]["message"]["content"].strip()
         plan = validate(json.loads(result), headers)
     if "where" in plan:
-        from conditions import explicit_conditions
-        mandatory = explicit_conditions(payload["request"], headers)
         if mandatory:
             existing = plan.get("where")
             plan["where"] = {"all": ([existing] if existing else []) + mandatory}

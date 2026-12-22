@@ -29,7 +29,11 @@ def matches(row, node):
     return comparisons[node["operator"]](value, target)
 
 
-def process(payload, planner=make_plan):
+def process(payload, planner=make_plan, selected_rows=None):
+    from excel_workflow import steps, execute
+    tasks = steps(payload["request"])
+    if len(tasks) > 1:
+        return execute(payload, tasks, lambda item, captured: process(item, planner, captured))
     headers, values = payload["headers"], payload["rows"]
     rows = [dict(zip(headers, row, strict=True)) for row in values]
     scope = payload["scope"]
@@ -161,6 +165,8 @@ def process(payload, planner=make_plan):
                 if sum(v[idx] == rows[0][h] for v in values) == 1:
                     key = (h, rows[0][h])
                     break
+    if selected_rows is not None and op in ("list", "maximum", "minimum", "follow"):
+        selected_rows.extend([[row[h] for h in headers] for row in rows])
     fields = list(plan.get("fields", []))
     if op in ("maximum","minimum"):
         product = next((h for h in headers if h.casefold() in ("товар","название товара")),None)
